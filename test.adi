@@ -1,0 +1,19 @@
+/ADIF file
+generated from sBITX log db by Log2ADIF program
+<adif version:5>3.1.4
+<EOH>
+<ID:1>4
+<MODE:2>CW
+<BAND:3>40M
+<FREQ:5>7.035
+<QSO_DATE:8>20260504
+<TIME_ON:4>2341
+<OPERATOR:5>AB9BZ
+<RST_SENT:3>599
+<STX_String:0>
+<CALL:5>AB9BZ
+<RST_RCVD:3>599
+<SRX_String:0>
+<STX:0>
+<COMMENTS:0>
+<EOR>

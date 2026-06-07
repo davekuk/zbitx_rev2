@@ -1,0 +1,493 @@
+12a13,14
+> #include <fcntl.h>
+> #include <complex.h>
+17c19
+< #define MAX_CLIENTS 10
+---
+> static int welcome_socket = -1, data_socket = -1;
+18a21,22
+> char incoming_data[MAX_DATA];
+> int incoming_ptr;
+20,62c24
+< static int welcome_socket = -1;
+< static int client_sockets[MAX_CLIENTS];
+< char client_buffers[MAX_CLIENTS][MAX_DATA];
+< int client_ptrs[MAX_CLIENTS];
+< static int active_respond_socket = -1;
+< int in_tx = 0;
+< 
+< // External functions provided by sbitx core
+< void hamlib_tx(int tx_on);
+< long get_freq();
+< void cmd_exec(char *cmd);
+< 
+< // Copied from gqrx configuration layout
+< // FIXED: Complete official rigctl protocol footprint required by WSJT-X / Hamlib
+< static char dump_state_response[] = 
+< "0\n"                     // rigctl protocol version
+< "2\n"                     // rigctl model (NET rigctl)
+< "1\n"                     // ITU Region
+< // RX Frequency Ranges: start, end, modes, low_power, high_power, vfo, ant
+< "100000 30000000 0x2ef -1 -1 0x1 0x0\n" 
+< "0 0 0 0 0 0 0\n"         // End of RX ranges
+< // TX Frequency Ranges: start, end, modes, low_power, high_power, vfo, ant
+< "100000 30000000 0x2ef 1000 100000 0x1 0x0\n" 
+< "0 0 0 0 0 0 0\n"         // End of TX ranges
+< // Tuning steps: modes, tuning_step
+< "0x2ef 1\n"
+< "0 0\n"                   // End of tuning steps
+< // Filter sizes: modes, width
+< "0x82 500\n"              // CW normal
+< "0x0c 2700\n"             // SSB normal
+< "0 0\n"                   // End of filter sizes
+< "0\n"                     // max_rit
+< "0\n"                     // max_xit
+< "0\n"                     // max_ifshift
+< "0\n"                     // announces
+< "0\n"                     // preamp list
+< "0\n"                     // attenuator list
+< "0x40000020\n"            // get_functions bit field
+< "0x40000020\n"            // set_functions bit field
+< "0x40000020\n"            // get_level bit field (SQL | STRENGTH)
+< "0x20\n"                  // set_level bit field
+< "0\n"                     // get_parm bit field
+< "0\n";                    // set_parm bit field
+---
+> void  hamlib_tx(int tx_on);
+64,65c26,87
+< // Forward declaration for dynamic socket re-initialization
+< void hamlib_start();
+---
+> //copied from gqrx on github
+> static char dump_state_response[] =
+>         /* rigctl protocol version */
+>         "0\n"
+>         /* rigctl model */
+>         "2\n"
+>         /* ITU region */
+>         "1\n"
+>         /* RX/TX frequency ranges
+>          * start, end, modes, low_power, high_power, vfo, ant
+>          *  start/end - Start/End frequency [Hz]
+>          *  modes - Bit field of RIG_MODE's (AM|AMS|CW|CWR|USB|LSB|FM|WFM)
+>          *  low_power/high_power - Lower/Higher RF power in mW,
+>          *                         -1 for no power (ie. rx list)
+>          *  vfo - VFO list equipped with this range (RIG_VFO_A)
+>          *  ant - Antenna list equipped with this range, 0 means all
+>          *  FIXME: limits can be gets from receiver::get_rf_range()
+>          */
+>         "100000 30000000 0x2ef -1 -1 0x1 0x0\n"
+>         /* End of RX frequency ranges. */
+>         "0 0 0 0 0 0 0\n"
+>         /* End of TX frequency ranges. The Gqrx is receiver only. */
+>         "0 0 0 0 0 0 0\n"
+>         /* Tuning steps: modes, tuning_step */
+>         "0xef 1\n"
+>         "0xef 0\n"
+>         /* End of tuning steps */
+>         "0 0\n"
+>         /* Filter sizes: modes, width
+>          * FIXME: filter can be gets from filter_preset_table
+>          */
+>         "0x82 500\n"    /* CW | CWR normal */
+>         "0x82 200\n"    /* CW | CWR narrow */
+>         "0x82 2000\n"   /* CW | CWR wide */
+>         "0x221 5000\n"  /* AM | AMS | FM narrow */
+>         "0x0c 2700\n"   /* SSB normal */
+>         /* End of filter sizes  */
+>         "0 0\n"
+>         /* max_rit  */
+>         "0\n"
+>         /* max_xit */
+>         "0\n"
+>         /* max_ifshift */
+>         "0\n"
+>         /* Announces (bit field list) */
+>         "0\n" /* RIG_ANN_NONE */
+>         /* Preamp list in dB, 0 terminated */
+>         "0\n"
+>         /* Attenuator list in dB, 0 terminated */
+>         "0\n"
+>         /* Bit field list of get functions */
+>         "0\n" /* RIG_FUNC_NONE */
+>         /* Bit field list of set functions */
+>         "0\n" /* RIG_FUNC_NONE */
+>         /* Bit field list of get level */
+>         "0x40000020\n" /* RIG_LEVEL_SQL | RIG_LEVEL_STRENGTH */
+>         /* Bit field list of set level */
+>         "0x20\n"       /* RIG_LEVEL_SQL */
+>         /* Bit field list of get parm */
+>         "0\n" /* RIG_PARM_NONE */
+>         /* Bit field list of set parm */
+>         "0\n" /* RIG_PARM_NONE */;
+67d88
+< // 1. Core utility operations placed first so consumer components can see them
+69,70c90,93
+<     if (strstr(cmd, token) == cmd) return 1;
+<     else return 0;
+---
+>   if (strstr(cmd, token) == cmd)
+>     return 1;
+>   else
+>     return 0;
+74,76c97,98
+<     if (active_respond_socket != -1) {
+<         send(active_respond_socket, response, strlen(response), 0);
+<     }
+---
+>   send(data_socket, response, strlen(response), 0);
+> 	//printf(" %s]\n", response); 
+78a101
+> int in_tx = 0;
+80,82c103,105
+<     char response[32];
+<     sprintf(response, "%d\n", get_freq());
+<     send_response(response);
+---
+>   char response[20];
+>   sprintf(response, "%d\n", get_freq());
+>   send_response(response);
+86,105c109,118
+<     long freq = 0;
+<     char cmd[50];
+<     
+<     if (strstr(f, "VFOA") != NULL) {
+<         char *vfo_ptr = strstr(f, "VFOA");
+<         freq = atol(vfo_ptr + 5); 
+<     } else if (strstr(f, "VFOB") != NULL) {
+<         char *vfo_ptr = strstr(f, "VFOB");
+<         freq = atol(vfo_ptr + 5);
+<     } else {
+<         freq = atol(f);
+<     }
+< 
+<     if (freq > 0) {
+<         send_response("RPRT 0\n");
+<         sprintf(cmd, "freq %ld", freq);
+<         cmd_exec(cmd);
+<     } else {
+<         send_response("RPRT 1\n");
+<     }
+---
+> 	long freq;
+> 	char cmd[50];
+>   if (!strncmp(f, "VFO", 3))
+>     freq = atoi(f+5);
+>   else
+>     freq = atoi(f);
+>   send_response("RPRT 0\n");
+> 	sprintf(cmd, "freq %d", freq);
+> 	cmd_exec(cmd);
+> //	set_freq(freq);
+106a120
+> 	
+109,115c123,131
+<     if (s == 1){ in_tx = 1; hamlib_tx(in_tx); }
+<     if (s == 0){ in_tx = 0; hamlib_tx(in_tx); }
+<     if (s != -1) send_response("RPRT 0\n");
+<     if (in_tx == 1) send_response("1\n");
+<     else send_response("0\n");
+< 
+<     // WSJT-X requires a confirmation receipt for a PTT change
+---
+>   if (s == 1){
+>     in_tx = 1;
+>     hamlib_tx(in_tx);
+>   }
+>   if (s == 0){
+>     in_tx = 0;
+>     hamlib_tx(in_tx);
+>   }
+>   if (s != -1)
+116a133,136
+>   if (in_tx == 1)
+>     send_response("1\n");
+>   else
+>     send_response("0\n");
+118,175d137
+< // 2. Command Processing Logic Block
+< void interpret_command(char *cmd){
+<     int len = strlen(cmd);
+<     while(len > 0 && (cmd[len-1] == '\r' || cmd[len-1] == '\n' || cmd[len-1] == ' ')) {
+<         cmd[--len] = '\0';
+<     }
+<     if (len == 0) return;
+< 
+<     // Intercept Hamlib Power Status checks
+<     if (check_cmd(cmd, "\\get_powerstat") || !strcmp(cmd, "y")) {
+<         send_response("1\n"); // 1 = RIG_POWER_ON
+<     }
+<     else if (check_cmd(cmd, "\\chk_vfo")) {
+<         send_response("CHKVFO 1\n");
+<     }
+<     else if (check_cmd(cmd, "\\dump_state")) {
+<         send_response(dump_state_response);
+<     }
+<     else if (check_cmd(cmd, "V")) {
+<         send_response("RPRT 0\n"); // Acknowledge manual set-VFO commands
+<     }
+<     // FIX: Properly handle both upper and lower case 'v' queries from rigctl
+<     else if (check_cmd(cmd, "v") || check_cmd(cmd, "\\get_vfo")) {
+<         send_response("VFOA\n"); // Tell rigctl it's currently on VFO A
+<     }
+<     else if (!strcmp(cmd, "m VFOA") || !strncmp(cmd, "m VFOA", 6)) {
+<         send_response("USB\n3000\n");
+<     }
+<     else if (check_cmd(cmd, "m")) {
+<         send_response("USB\n3000\n"); 
+<     }
+<     else if (check_cmd(cmd, "f")) {
+<         send_freq();
+<     }
+<     
+< 
+<     else if (check_cmd(cmd, "F")) {
+<         hamlib_set_freq(cmd + 2);
+<     }
+<     // Handles changing the PTT state (T 1 / T 0)
+<     else if (check_cmd(cmd, "T")) {
+<         if (strchr(cmd, '1')) {
+<             tx_control(1);
+<         } else {
+<             tx_control(0);
+<         }
+<     }
+<     // FIX: Handles checking the current PTT state (t / \get_ptt)
+<     // WSJT-X continuously requests this during transmission to verify the rig is keyed
+<     else if (check_cmd(cmd, "t") || check_cmd(cmd, "\\get_ptt")) {
+<         if (in_tx == 1) {
+<             send_response("1\n"); // Confirming: Yes, we are actively transmitting
+<         } else {
+<             send_response("0\n"); // Confirming: No, we are in receive mode
+<         }
+<     }
+<     else if (check_cmd(cmd, "s")) {
+< 
+176a139
+> void interpret_command(char *cmd){
+178,193c141,177
+<         send_response("0\n");
+<     }
+<     else if (check_cmd(cmd, "t")) {
+<         tx_control(-1);
+<     }
+<     // FIX: Catch the disconnect or clean-exit token seamlessly 
+<     else if (check_cmd(cmd, "t")) {
+<         tx_control(-1);
+<     }
+<     // FIX: Explicitly acknowledge the close/quit sequence to prevent the client timeout
+<     else if (check_cmd(cmd, "q") || check_cmd(cmd, "\\q") || check_cmd(cmd, "c")) {
+<         send_response("RPRT 0\n"); 
+<     }
+<     else {
+<         printf("Hamlib: Unrecognized command [%s]\n", cmd);
+<     }  
+---
+>   if (check_cmd(cmd, "\\chk_vfo"))
+>     send_response("CHKVFO 1\n"); 
+>   else if (check_cmd(cmd, "\\dump_state"))
+>     send_response(dump_state_response);
+>   else if (check_cmd(cmd, "V"))
+>     send_response("VFOA\n");
+>   else if (check_cmd(cmd, "v"))
+>     send_response("VFOA\n");
+> 	else if (!strcmp(cmd, "m VFOA"))
+> 		send_response("USB\n3000\n");
+>   else if (!strncmp(cmd, "m VFOA", 6))
+>     send_response("USB\n3000\n");
+>   else if (check_cmd(cmd, "f"))
+> 		send_freq();
+>   else if (check_cmd(cmd, "F"))
+>     hamlib_set_freq(cmd + 2);
+>   else if (cmd[0] == 'T'){
+> 		if (strchr(cmd, '0'))
+> 			tx_control(0); //if there is a zero in it, we are to rx
+> 		else
+> 			tx_control(1); //this is a shaky way to do it, who has the time to parse?
+> /*    if (!strcmp(cmd, "T 0") || !strcmp(cmd, "T VFOA 0"))
+>       tx_control(0);
+>     else if (!strcmp(cmd, "T 1") || !strcmp(cmd, "T VFOA 1"))
+>       tx_control(1);
+> */
+>   }
+>   else if (check_cmd(cmd, "s"))
+>     send_response("0\n");
+>   else if (check_cmd(cmd, "t"))
+>     tx_control(-1);
+>   else if (check_cmd(cmd, "q")){
+>     close(data_socket);
+>     data_socket = -1;
+>   }
+> 	else 
+> 		printf("Hamlib: Unrecognized command [%s] '%c'\n", cmd, cmd[0]);
+196,210c180,191
+< // 3. Network Vector Demultiplexing Blocks
+< void hamlib_handler(char *data, int len, int client_idx){
+<     active_respond_socket = client_sockets[client_idx];
+<     
+<     for (int i = 0; i < len; i++){
+<         if (data[i] == '\n' || data[i] == '\r'){
+<             if (client_ptrs[client_idx] > 0) {
+<                 client_buffers[client_idx][client_ptrs[client_idx]] = 0;
+<                 client_ptrs[client_idx] = 0; 
+<                 interpret_command(client_buffers[client_idx]);
+<             }
+<         } else if (client_ptrs[client_idx] < (MAX_DATA - 1)){
+<             client_buffers[client_idx][client_ptrs[client_idx]] = data[i];
+<             client_ptrs[client_idx]++;
+<         }
+---
+> void hamlib_handler(char *data, int len){
+> 
+> //	printf("<<<hamlib cmd %s =>", data);
+>   for (int i = 0; i < len; i++){
+>     if (data[i] == '\n'){
+>       incoming_data[incoming_ptr] = 0;
+>       incoming_ptr = 0;
+>       interpret_command(incoming_data);
+>     }
+>     else if (incoming_ptr < MAX_DATA){
+>       incoming_data[incoming_ptr] = data[i]; 
+>       incoming_ptr++;
+211a193
+>   }
+215,239c197,218
+<     struct sockaddr_in serverAddr;
+<     int reuse = 1;
+< 
+<     for (int i = 0; i < MAX_CLIENTS; i++) {
+<         client_sockets[i] = -1;
+<         client_ptrs[i] = 0;
+<         memset(client_buffers[i], 0, MAX_DATA);
+<     }
+< 
+<     welcome_socket = socket(PF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+<     if (welcome_socket < 0) return;
+< 
+<     setsockopt(welcome_socket, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+< 
+<     serverAddr.sin_family = AF_INET;
+<     serverAddr.sin_port = htons(4532);
+<     serverAddr.sin_addr.s_addr = htonl(INADDR_ANY);
+<     memset(serverAddr.sin_zero, '\0', sizeof serverAddr.sin_zero);
+< 
+<     if (bind(welcome_socket, (struct sockaddr *) &serverAddr, sizeof(serverAddr)) < 0) {
+<         close(welcome_socket);
+<         welcome_socket = -1;
+<         return;
+<     }
+<     listen(welcome_socket, 5);
+---
+>   char buffer[MAX_DATA];
+>   struct sockaddr_in serverAddr;
+>   struct sockaddr_storage serverStorage;
+>   socklen_t addr_size;
+> 
+>   welcome_socket = socket(PF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+>   
+>   serverAddr.sin_family = AF_INET;
+>   serverAddr.sin_port = htons(4532);
+>   /*serverAddr.sin_addr.s_addr = htonl(INADDR_ANY);*/
+>   serverAddr.sin_addr.s_addr = inet_addr("127.0.0.1");
+>   /*serverAddr.sin_addr.s_addr = inet_addr("sbitx.local");*/
+>   /*serverAddr.sin_addr.s_addr = inet_addr("192.168.1.207");*/
+>   memset(serverAddr.sin_zero, '\0', sizeof serverAddr.sin_zero);  
+> 
+>   /*---- Bind the address struct to the socket ----*/
+>   bind(welcome_socket, (struct sockaddr *) &serverAddr, sizeof(serverAddr));
+> 
+>   /*---- Listen on the socket, with 5 max connection requests queued ----*/
+>   if(listen(welcome_socket,5)!=0)
+>     printf("hamlib listen() Error\n");
+>   incoming_ptr = 0;
+243,251c222,225
+<     struct sockaddr_storage server_storage;
+<     socklen_t addr_size;
+<     int e, len;
+<     char buffer[1024];
+< 
+<     if (welcome_socket == -1) {
+<         hamlib_start();
+<         return; 
+<     }
+---
+>   struct sockaddr_storage server_storage;
+>   socklen_t addr_size;
+>   int e, len;
+>   char buffer[1024];
+252a227
+>   if (data_socket == -1){
+255,266c230,241
+<     if (e != -1) {
+<         int stored = 0;
+<         for (int i = 0; i < MAX_CLIENTS; i++) {
+<             if (client_sockets[i] == -1) {
+<                 client_sockets[i] = e;
+<                 client_ptrs[i] = 0;
+<                 fcntl(client_sockets[i], F_SETFL, fcntl(client_sockets[i], F_GETFL) | O_NONBLOCK);
+<                 stored = 1;
+<                 break;
+<             }
+<         }
+<         if (!stored) close(e);
+---
+>     if (e == -1)
+>       return;
+>     puts("Hamlib connected\n");
+>     incoming_ptr = 0;
+>     data_socket = e;
+>     fcntl(data_socket, F_SETFL, fcntl(data_socket, F_GETFL) | O_NONBLOCK);
+>   }
+>   else { 
+>     len = recv(data_socket, buffer, sizeof(buffer), 0);
+>     if (len >= 0){
+>       buffer[len] = 0;
+>       hamlib_handler(buffer, len);
+268,285c243,250
+< 
+<     for (int i = 0; i < MAX_CLIENTS; i++) {
+<         if (client_sockets[i] != -1) {
+<             len = recv(client_sockets[i], buffer, sizeof(buffer) - 1, 0);
+<             if (len > 0) {
+<                 buffer[len] = 0;
+<                 hamlib_handler(buffer, len, i);
+<             } else if (len == 0) {
+<                 close(client_sockets[i]);
+<                 client_sockets[i] = -1;
+<                 client_ptrs[i] = 0;
+<             } else {
+<                 if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
+<                 close(client_sockets[i]);
+<                 client_sockets[i] = -1;
+<                 client_ptrs[i] = 0;
+<             }
+<         }
+---
+>     else {
+>       //e = errno();
+>       if (errno == EAGAIN || errno == EWOULDBLOCK)
+>         return;
+>       //for other errors, just close the socket
+> 			puts("Hamlib connection dropped. Restarting to listen ..."); 
+>       close(data_socket);
+>       data_socket = -1;      
+286a252,268
+>   } 
+> }
+> /*
+> int main(){
+>   struct sockaddr_storage serverStorage;
+>   socklen_t addr_size;
+>   char buffer[1024];
+>   int len;
+> 
+>   puts("Starting server\n");
+>   hamlib_start();
+>   puts("Server started\n");
+>   while (1){
+>     hamlib_slice();
+>     usleep(1000);
+>   }
+>   return 0;
+287a270
+> */
